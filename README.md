@@ -1,15 +1,16 @@
 # ENSNormalize.java
 0-dependency [ENSIP-15](https://docs.ens.domains/ensip/15) in Java
 
-* Reference Implementation: [adraffy/ens-normalize.js](https://github.com/adraffy/ens-normalize.js)
-	* Unicode: `17.0.0`
-	* Spec Hash: [`4febc8f5d285cbf80d2320fb0c1777ac25e378eb72910c34ec963d0a4e319c84`](https://github.com/adraffy/ens-normalize.js/blob/main/derive/output/spec.json)
-* Passes **100%** [ENSIP-15 Validation Tests](https://github.com/adraffy/ens-normalize.js/blob/main/validate/tests.json)
-* Passes **100%** [Unicode Normalization Tests](https://github.com/adraffy/ens-normalize.js/blob/main/derive/output/nf-tests.json)
-* Space Efficient: `~58KB .jar` using [binary resources](./lib/src/main/resources/) via [make.js](./compress/make.js)
+* Spec: [adraffy/ens-normalize-derive](https://github.com/adraffy/ens-normalize-derive)
+	* Unicode: `18.0.0`
+	* Spec Hash: [`b7fd265461b6d4a560fb68387aa6211252a4ac17fe65e3d1475571417e39461a`](https://github.com/adraffy/ens-normalize-derive/blob/main/output/spec.json)
+	* Reference Implementation: [adraffy/ens-normalize.js](https://github.com/adraffy/ens-normalize.js)
+* Passes **100%** [ENSIP-15 Validation Tests](https://github.com/adraffy/ens-normalize-derive/blob/main/output/tests.json)
+* Passes **100%** [Unicode Normalization Tests](https://github.com/adraffy/ens-normalize-derive/blob/main/output/nf-tests.json)
+* Space Efficient: `~63KB .jar` using binary resources compressed at build time by [compress](./compress/)
 * JDK Support: `8+`
 * Maven Central Repository: [`io.github.adraffy`
-](https://central.sonatype.com/artifact/io.github.adraffy/ens-normalize/) — `0.3.1`
+](https://central.sonatype.com/artifact/io.github.adraffy/ens-normalize/) — `0.4.0`
 ```java
 import io.github.adraffy.ens.ENSNormalize;
 ENSNormalize.ENSIP15 // Main Library (global instance)
@@ -26,20 +27,6 @@ ENSNormalize.ENSIP15.normalize("RaFFY🚴‍♂️.eTh"); // "raffy🚴‍♂.et
 ENSNormalize.ENSIP15.beautify("1⃣2⃣.eth"); // "1️⃣2️⃣.eth"
 ```
 
-### Additional [NormDetails](./lib/src/main/java/io/github/adraffy/ens/NormDetails.java) (Experimental)
-```java
-// works like normalize(), throws on invalid names
-// string -> NormDetails
-NormDetails details = ENSNormalize.ENSIP15.normalizeDetails("💩ì.a");
-
-String name; // normalized name
-boolean possiblyConfusing; // if name should be carefully reviewed
-HashSet<Group> groups; // unique groups in name
-HashSet<EmojiSequence> emojis; // unique emoji in name
-String groupDescription() = "Emoji+Latin"; // group summary for name
-boolean hasZWJEmoji(); // if any emoji contain 200D
-```
-
 ### Output-based Tokenization [Label](./lib/src/main/java/io/github/adraffy/ens/Label.java)
 
 ```java
@@ -54,7 +41,7 @@ List<Label> labels = ENSNormalize.ENSIP15.split("💩Raffy.eth_");
 //       OutputToken { cps: [ 114, 97, 102, 102, 121 ] }
 //     ],
 //     normalized: [ 128169, 114, 97, 102, 102, 121 ],
-//     group: Group { name: "Latin", ... }
+//     group: Group { name: "Latin", ... } // or ASCII, Emoji, Common, ...
 //   },
 //   Label {
 //     input: [ 101, 116, 104, 95 ],
@@ -79,6 +66,8 @@ All errors are safe to print. [NormException](./lib/src/main/java/io/github/adra
 * `"disallowed character"` — [DisallowedCharacterException](./lib/src/main/java/io/github/adraffy/ens/DisallowedCharacterException.java) `{ cp }`
 * `"illegal mixture"` — [IllegalMixtureException](./lib/src/main/java/io/github/adraffy/ens/IllegalMixtureException.java) `{ cp, group, other? }`
 * `"whole-script confusable"` — [ConfusableException](./lib/src/main/java/io/github/adraffy/ens/ConfusableException.java) `{ group, other }`
+* `"unsupported combining mark"` — [CombiningMarkException](./lib/src/main/java/io/github/adraffy/ens/CombiningMarkException.java) `{ cp, base, group }`
+* `"invalid combining mark base"` — [CombiningMarkException](./lib/src/main/java/io/github/adraffy/ens/CombiningMarkException.java) `{ cp, base, group }`
 * `"empty label"`
 * `"duplicate non-spacing marks"`
 * `"excessive non-spacing marks"`
@@ -135,11 +124,19 @@ ENSNormalize.NF.NFC(0x65, 0x300); // [0xE8]
 ENSNormalize.NF.NFD(0xE8);        // [0x65, 0x300]
 ```
 
+## Build
+
+Requires JDK 17+ to run Gradle. The library is compiled with `--release 8`.
+
+* Build and test: `./gradlew build`
+* Test on another JVM: `./gradlew test -PtestJavaVersion=8` (found locally or downloaded)
+* Sync data from [ens-normalize-derive](https://github.com/adraffy/ens-normalize-derive): `./gradlew :lib:downloadData` (optionally `-PderiveRef={branch|commit}`)
+	* [`lib/data/`](./lib/data/) holds `spec.json`, `nf.json`, `tests.json`, `nf-tests.json`
+	* The build compresses `spec.json` and `nf.json` into `spec.bin` and `nf.bin` with [compress](./compress/src/main/java/io/github/adraffy/ens/compress/Compress.java)
+* Update [Gradle](https://gradle.org/install/): `./gradlew wrapper --gradle-version {VERSION}`
+
 ## Publish Instructions
 
-* [Sync and Compress](./compress/)
-* Update [Gradle](https://gradle.org/install/): `./gradlew wrapper --gradle-version {VERSION}`
-* Run Tests: `./gradlew test`
 * Ensure [Access Token](https://central.sonatype.com/)
 * Stage: `./gradlew publish`
 * Publish: `./gradlew jreleaserDeploy`
