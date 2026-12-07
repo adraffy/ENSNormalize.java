@@ -9,7 +9,7 @@ public class Whole {
     public final ReadOnlyIntSet valid;
     public final ReadOnlyIntSet confused;
     
-    final HashMap<Integer,int[]> complements = new HashMap<>();
+    final HashMap<Integer,Group[]> complements = new HashMap<>();
     
     Whole(ReadOnlyIntSet valid, ReadOnlyIntSet confused) {
         this.valid = valid;

@@ -5,11 +5,10 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.function.IntConsumer;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 public class ENSIP15 {
@@ -28,6 +27,8 @@ public class ENSIP15 {
     static public final String FENCED_TRAILING = "trailing fenced";
     static public final String INVALID_LABEL_EXTENSION = "invalid label extension";
     static public final String INVALID_UNDERSCORE = "underscore allowed only at start";
+    static public final String CM_UNSUPPORTED = "unsupported combining mark";
+    static public final String CM_INVALID_BASE = "invalid combining mark base";
     
     static public final char STOP_CH = '.';
     
@@ -47,10 +48,7 @@ public class ENSIP15 {
     
     final HashMap<Integer,Whole> confusables = new HashMap<>();
     final EmojiNode emojiRoot = new EmojiNode();
-    final Group LATIN, GREEK, ASCII, EMOJI;
-
-    // experimental    
-    private final String[] POSSIBLY_CONFUSING = {"ą", "ç", "ę", "ş", "ì", "í", "î", "ï", "ǐ", "ł"};
+    final Group GREEK, ASCII, EMOJI;
     
     ENSIP15(NF NF, Decoder dec) {
         this.NF = NF;
@@ -110,47 +108,70 @@ public class ENSIP15 {
         unique.removeAll(confusables.keySet());
         for (Integer cp: unique) confusables.put(cp, Whole.UNIQUE_PH); // stay boxed
         
-         // precompute: special groups
-        LATIN = groups.stream().filter(g -> g.name.equals("Latin")).findFirst().get();
-        GREEK = groups.stream().filter(g -> g.name.equals("Greek")).findFirst().get();
+        // precompute: special groups
+        GREEK = findGroup("Greek");
         ASCII = new Group(-1, GroupKind.ASCII, "ASCII", false, ReadOnlyIntSet.fromOwnedUnsorted(possiblyValid.stream().filter(cp -> cp < 0x80).toArray()), ReadOnlyIntSet.EMPTY);
         EMOJI = new Group(-1, GroupKind.Emoji, "Emoji", false, ReadOnlyIntSet.EMPTY, ReadOnlyIntSet.EMPTY);
     }
     
+    private Group findGroup(String name) {
+        for (Group g: groups) {
+            if (!g.isRestricted() && g.name.equals(name)) return g;
+        }
+        return null;
+    }
+    
     private ArrayList<Whole> decodeWholes(Decoder dec) {
         class Extent {
-            final HashSet<Group> groups = new HashSet<>();
-            final ArrayList<Integer> cps = new ArrayList<>();
+            final LinkedHashSet<Group> groups = new LinkedHashSet<>();
+            final IntList cps = new IntList();
         }
         ArrayList<Whole> ret = new ArrayList<>();
+        HashSet<Integer> wholeValid = new HashSet<>();
         while (true) {
             int[] confused = dec.readUnique();
             if (confused.length == 0) break;
             int[] valid = dec.readUnique();
-            Whole w = new Whole(ReadOnlyIntSet.fromOwnedUnsorted(valid), ReadOnlyIntSet.fromOwnedUnsorted(confused));
-            for (int cp: confused) confusables.put(cp, w);
-            HashSet<Group> cover = new HashSet<>();
+            for (int cp: valid) wholeValid.add(cp);
+            ret.add(new Whole(ReadOnlyIntSet.fromOwnedUnsorted(valid), ReadOnlyIntSet.fromOwnedUnsorted(confused)));
+        }
+        for (Whole w: ret) {
+            // members in ascending order: extent assignment depends on it
+            int[] members = IntStream.concat(w.valid.stream(), w.confused.stream()).sorted().toArray();
+            for (int cp: members) {
+                if (!wholeValid.contains(cp)) confusables.put(cp, w);
+            }
+            // connect the groups that share each member into extents
             ArrayList<Extent> extents = new ArrayList<>();
-            IntConsumer fn = cp -> {
-                List<Group> gs = groups.stream().filter(g -> g.contains(cp)).collect(Collectors.toList());
-                Extent extent = extents.stream().filter(e -> gs.stream().anyMatch(g -> e.groups.contains(g))).findFirst().orElseGet(() -> {
-                    Extent temp = new Extent();
-                    extents.add(temp);
-                    return temp;
-                });
+            for (int cp: members) {
+                ArrayList<Group> gs = new ArrayList<>();
+                for (Group g: groups) {
+                    if (g.contains(cp)) gs.add(g);
+                }
+                Extent extent = null;
+                for (Extent e: extents) {
+                    if (gs.stream().anyMatch(e.groups::contains)) {
+                        extent = e;
+                        break;
+                    }
+                }
+                if (extent == null) {
+                    extent = new Extent();
+                    extents.add(extent);
+                }
                 extent.cps.add(cp);
                 extent.groups.addAll(gs);
-                cover.addAll(gs);
-            };
-            for (int cp: valid) fn.accept(cp);
-            for (int cp: confused) fn.accept(cp);
-            for (Extent extent: extents) {
-                int[] complement = cover.stream().filter(g -> !extent.groups.contains(g)).mapToInt(g -> g.index).sorted().toArray();
-                for (Integer cp: extent.cps) { // stay boxed
-                    w.complements.put(cp, complement);
+            }
+            LinkedHashSet<Group> union = new LinkedHashSet<>();
+            for (Extent e: extents) union.addAll(e.groups);
+            for (Extent e: extents) {
+                Group[] complement = union.stream().filter(g -> !e.groups.contains(g)).toArray(Group[]::new);
+                for (int i = 0; i < e.cps.count; i++) {
+                    w.complements.put(e.cps.array[i], complement);
                 }
             }
         }
+        ret.trimToSize();
         return ret;
     }
     
@@ -262,33 +283,6 @@ public class ENSIP15 {
             }
             return norm;
         });        
-    }
-    
-    public NormDetails normalizeDetails(String name)  {
-        HashSet<Group> groups = new HashSet<>();
-        HashSet<EmojiSequence> emojis = new HashSet<>();
-        String normed = transform(name, cps -> outputTokenize(cps, NF::NFC, e -> e.normalized.array), tokens -> {
-            int[] norm = flatten(tokens);
-            Group group = checkValidLabel(norm, tokens);
-            for (OutputToken t: tokens) {
-                if (t.emoji != null) {
-                    emojis.add(t.emoji);
-                }
-            }
-            if (group == LATIN && tokens.stream().allMatch(t -> t.emoji != null || t.stream().allMatch(cp -> cp < 0x80))) {
-                group = ASCII;
-            }
-            groups.add(group);
-            return norm;
-        });
-        if (groups.contains(LATIN)) {
-            groups.remove(ASCII);
-        }
-        if (!emojis.isEmpty()) {
-            groups.add(EMOJI);
-        }
-        boolean confusing = Arrays.stream(POSSIBLY_CONFUSING).anyMatch(s -> normed.contains(s));
-        return new NormDetails(normed, groups, emojis, confusing);
     }
     
     public String normalizeFragment(String name) { return normalizeFragment(name, false); }
@@ -439,7 +433,7 @@ public class ENSIP15 {
         checkCombiningMarks(tokens);
         checkFenced(norm);
         int[] unique = Arrays.stream(chars).distinct().toArray();
-        Group group = determineGroup(unique);
+        Group group = determineGroup(unique, chars);
         checkGroup(group, chars); // need text in order
         checkWhole(group, unique); // only need unique text
         return group;
@@ -504,7 +498,7 @@ public class ENSIP15 {
         }
     }
     
-    Group determineGroup(int[] unique) {
+    Group determineGroup(int[] unique, int[] chars) {
         int prev = groups.size();
         Group[] gs = groups.toArray(new Group[prev]);
         for (int cp: unique) {
@@ -523,7 +517,7 @@ public class ENSIP15 {
                     // there is no group that contains all these characters
                     // throw using the highest priority group that matched
                     // https://www.unicode.org/reports/tr39/#mixed_script_confusables
-                    throw createMixtureException(gs[0], cp);
+                    throw createMixtureException(gs[0], cp, chars);
                 }
             }    
             prev = next;
@@ -535,10 +529,21 @@ public class ENSIP15 {
     void checkGroup(Group group, int[] cps) {
         for (int cp: cps) {
             if (!group.contains(cp)) {
-                throw createMixtureException(group, cp);
+                throw createMixtureException(group, cp, cps);
             }
         }
         if (group.CMWhitelisted) return;
+        // a combining mark inherits the script of its base (UAX-24)
+        // so in a group without a CM whitelist, the base must be primary
+        // (cps[0] is not a CM and a CM never follows an emoji, so the base is text)
+        for (int i = 1, base = cps[0]; i < cps.length; i++) {
+            int cp = cps[i];
+            if (!combiningMarks.contains(cp)) {
+                base = cp;
+            } else if (!group.primary.contains(base)) {
+                throw new CombiningMarkException(CM_INVALID_BASE, String.format("non-%s %s", group, safeCombination(base, cp)), cp, base, group);
+            }
+        }
         int[] decomposed = NF.NFD(cps);
         for (int i = 1, e = decomposed.length; i < e; i++) {
             // https://www.unicode.org/reports/tr39/#Optional_Detection
@@ -564,7 +569,7 @@ public class ENSIP15 {
     
     void checkWhole(Group group, int[] unique) {
         int bound = 0;
-        int[] maker = null;
+        Group[] maker = null;
         IntList shared = new IntList(unique.length);
         for (int cp: unique) {
             Whole w = confusables.get(cp);
@@ -573,14 +578,14 @@ public class ENSIP15 {
             } else if (w == Whole.UNIQUE_PH) {
                 return; // unique, non-confusable
             } else {
-                int[] comp = w.complements.get(cp); // exists by construction
-                if (bound == 0) {
+                Group[] comp = w.complements.get(cp); // exists by construction
+                if (maker == null) {
                     maker = comp.clone();
                     bound = comp.length; 
                 } else {
                     int b = 0;
                     for (int i = 0; i < bound; i++) {
-                        if (Arrays.binarySearch(comp, maker[i]) >= 0) {
+                        if (contains(comp, maker[i])) {
                             maker[b++] = maker[i];
                         }
                     }
@@ -591,17 +596,41 @@ public class ENSIP15 {
                 }
             }
         }
-        if (bound > 0) {
-            next: for (int i = 0; i < bound; i++) {
-                Group other = groups.get(maker[i]);
-                if (shared.stream().allMatch(other::contains)) {
-                    throw new ConfusableException(group, other);
-                }
+        for (int i = 0; i < bound; i++) {
+            Group other = maker[i];
+            if (shared.stream().allMatch(other::contains)) {
+                throw new ConfusableException(group, other);
             }
         }
     }
     
-    IllegalMixtureException createMixtureException(Group group, int cp) {
+    static boolean contains(Group[] v, Group g) {
+        for (Group x: v) {
+            if (x == g) return true;
+        }
+        return false;
+    }
+    
+    // "base + cm"
+    String safeCombination(int base, int cm) {
+        StringBuilder sb = new StringBuilder();
+        sb.append('"');
+        safeImplode(sb, new int[]{ base });
+        sb.append(" + ");
+        safeImplode(sb, new int[]{ cm });
+        sb.append('"');
+        return sb.toString();
+    }
+    
+    // cps: the label's text (without emoji), to find the base of a combining mark
+    NormException createMixtureException(Group group, int cp, int[] cps) {
+        if (combiningMarks.contains(cp)) {
+            // the mark exists in some group, but not with this text: name its base, not an unrelated group
+            int i = 0;
+            while (cps[i] != cp) i++; // its first occurrence is where the check failed
+            while (combiningMarks.contains(cps[--i])); // skip earlier marks on the same base
+            return new CombiningMarkException(CM_UNSUPPORTED, safeCombination(cps[i], cp), cp, cps[i], group);
+        }
         String conflict = safeCodepoint(cp);
         Group other = groups.stream().filter(g -> g.primary.contains(cp)).findFirst().orElse(null);
         if (other != null) {
