@@ -5,6 +5,8 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Map.Entry;
 import org.json.JSONArray;
@@ -13,7 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
 
 class Tests {
-    
+
+    static final ENSIP15 ENS = ENSNormalize.ENSIP15;
+
     @Test void codepointCoding() {
         StringBuilder sb = new StringBuilder();
         for (int cp = 0; cp < 0x110000; cp++) {
@@ -26,56 +30,108 @@ class Tests {
             }
         }
     }
-    
+
     @Test void readme() {
-        
-        Assertions.assertEquals("raffy\uD83D\uDEB4\u200D\u2642.eth", ENSNormalize.ENSIP15.normalize("RaFFY🚴‍♂️.eTh"));
-        Assertions.assertEquals("1\uFE0F\u20E32\uFE0F\u20E3.eth", ENSNormalize.ENSIP15.beautify("1⃣2⃣.eth"));
-        
-        List<Label> labels = ENSNormalize.ENSIP15.split("💩Raffy.eth_");
+
+        Assertions.assertEquals("raffy🚴‍♂.eth", ENS.normalize("RaFFY🚴‍♂️.eTh"));
+        Assertions.assertEquals("1️⃣2️⃣.eth", ENS.beautify("1⃣2⃣.eth"));
+
+        List<Label> labels = ENS.split("💩Raffy.eth_");
         Assertions.assertEquals(2, labels.size());
-        Assertions.assertArrayEquals(labels.get(0).input, new int[]{ 128169, 82, 97, 102, 102, 121 });
+        Assertions.assertArrayEquals(new int[]{ 128169, 82, 97, 102, 102, 121 }, labels.get(0).input);
         Assertions.assertEquals(2, labels.get(0).tokens.size());
-        Assertions.assertNotNull(labels.get(0).tokens.get(0).emoji);        
-        Assertions.assertArrayEquals(labels.get(0).normalized, new int[]{ 128169, 114, 97, 102, 102, 121 });
-        Assertions.assertEquals(labels.get(0).group.name, "Latin");
-        Assertions.assertArrayEquals(labels.get(1).tokens.get(0).cps, new int[]{ 101, 116, 104, 95 });
+        Assertions.assertNotNull(labels.get(0).tokens.get(0).emoji);
+        Assertions.assertArrayEquals(new int[]{ 128169, 114, 97, 102, 102, 121 }, labels.get(0).normalized);
+        Assertions.assertEquals("Latin", labels.get(0).group.name);
+        Assertions.assertArrayEquals(new int[]{ 101, 116, 104, 95 }, labels.get(1).tokens.get(0).cps);
         Assertions.assertNotNull(labels.get(1).error);
-        
-        Assertions.assertThrows(InvalidLabelException.class, () -> ENSNormalize.ENSIP15.normalize("AB--"));
-        Assertions.assertEquals("ab--", ENSNormalize.ENSIP15.normalizeFragment("AB--"));
-        Assertions.assertThrows(InvalidLabelException.class, () -> ENSNormalize.ENSIP15.normalize("..\u0300"));
-        Assertions.assertEquals("..\u0300", ENSNormalize.ENSIP15.normalizeFragment("..\u0300"));
-        Assertions.assertThrows(InvalidLabelException.class, () -> ENSNormalize.ENSIP15.normalize("\u03BF\u043E"));
-        Assertions.assertEquals("\u03BF\u043E", ENSNormalize.ENSIP15.normalizeFragment("\u03BF\u043E"));
-          
-        Assertions.assertEquals("\"\u25CC\u0303\u200E\" {303}", ENSNormalize.ENSIP15.safeCodepoint(0x303));
-        Assertions.assertEquals("{FE0F}", ENSNormalize.ENSIP15.safeCodepoint(0xFE0F));
-        Assertions.assertEquals("\u25CC\u0303{FE0F}\u200E", ENSNormalize.ENSIP15.safeImplode(0x303, 0xFE0F));
-        
-        Assertions.assertEquals(true, ENSNormalize.ENSIP15.shouldEscape.contains(0x202E));
-        Assertions.assertEquals(true, ENSNormalize.ENSIP15.combiningMarks.contains(0x20E3));
-       
-        Assertions.assertEquals("\u00E8", ENSNormalize.NF.NFC("\u0065\u0300"));
-        Assertions.assertEquals("\u0065\u0300", ENSNormalize.NF.NFD("\u00E8"));
-        
+
+        Assertions.assertThrows(InvalidLabelException.class, () -> ENS.normalize("AB--"));
+        Assertions.assertEquals("ab--", ENS.normalizeFragment("AB--"));
+        Assertions.assertThrows(InvalidLabelException.class, () -> ENS.normalize("..̀"));
+        Assertions.assertEquals("..̀", ENS.normalizeFragment("..̀"));
+        Assertions.assertThrows(InvalidLabelException.class, () -> ENS.normalize("οо"));
+        Assertions.assertEquals("οо", ENS.normalizeFragment("οо"));
+
+        Assertions.assertEquals("\"◌̃‎\" {303}", ENS.safeCodepoint(0x303));
+        Assertions.assertEquals("{FE0F}", ENS.safeCodepoint(0xFE0F));
+        Assertions.assertEquals("◌̃{FE0F}‎", ENS.safeImplode(0x303, 0xFE0F));
+
+        Assertions.assertTrue(ENS.shouldEscape.contains(0x202E));
+        Assertions.assertTrue(ENS.combiningMarks.contains(0x20E3));
+
+        Assertions.assertEquals("è", ENSNormalize.NF.NFC("è"));
+        Assertions.assertEquals("è", ENSNormalize.NF.NFD("è"));
+
         Assertions.assertArrayEquals(new int[]{ 0xE8 }, ENSNormalize.NF.NFC(0x65, 0x300));
         Assertions.assertArrayEquals(new int[]{ 0x65, 0x300 }, ENSNormalize.NF.NFD(0xE8));
-
-        // experimental
-        Assertions.assertEquals(false, ENSNormalize.ENSIP15.normalizeDetails("a").possiblyConfusing);
-        Assertions.assertEquals(2, ENSNormalize.ENSIP15.normalizeDetails("💩⌚").emojis.size());
-        Assertions.assertEquals(true, ENSNormalize.ENSIP15.normalizeDetails("👨‍💻").hasZWJEmoji());
-        Assertions.assertEquals("ASCII+Emoji", ENSNormalize.ENSIP15.normalizeDetails("💩a").groupDescription());
-        Assertions.assertEquals(false, ENSNormalize.ENSIP15.normalizeDetails("💩è.a").possiblyConfusing);
-        Assertions.assertEquals(true, ENSNormalize.ENSIP15.normalizeDetails("💩ì.a").possiblyConfusing);
     }
-    
+
+    @Test void commonGroup() {
+        // Unicode 18: Common is the first group and names labels without letters
+        Assertions.assertEquals("Common", ENS.groups.get(0).name);
+        Assertions.assertTrue(ENS.groups.get(0).CMWhitelisted);
+        Assertions.assertEquals("Common", ENS.split("€100").get(0).group.name);
+        Assertions.assertEquals("Common", ENS.split("💎€").get(0).group.name);
+        Assertions.assertEquals("Latin", ENS.split("€a").get(0).group.name);
+        Assertions.assertEquals("ASCII", ENS.split("100").get(0).group.name);
+        Assertions.assertEquals("Emoji", ENS.split("💎").get(0).group.name);
+        IllegalMixtureException e = (IllegalMixtureException)assertError("$٠٠", ENSIP15.ILLEGAL_MIXTURE);
+        Assertions.assertEquals("Common", e.group.name);
+        Assertions.assertEquals("Arabic", e.other.name);
+    }
+
+    @Test void combiningMarkBase() {
+        // Unicode 18: in a group without a CM whitelist, a mark must follow a primary character
+        CombiningMarkException e = (CombiningMarkException)assertError("ب-ًب", ENSIP15.CM_INVALID_BASE);
+        Assertions.assertEquals(0x64B, e.cp);
+        Assertions.assertEquals('-', e.base);
+        Assertions.assertEquals("Arabic", e.group.name);
+        Assertions.assertEquals("non-Arabic \"-‎ + ◌ً‎\"", e.reason);
+        assertError("א₪ּ", ENSIP15.CM_INVALID_BASE); // Hebrew mark on ₪
+        assertError("ก฿ั", ENSIP15.CM_INVALID_BASE); // Thai mark on ฿
+        // marks on primary characters are still fine
+        Assertions.assertEquals("بً-ب", ENS.normalize("بً-ب"));
+        Assertions.assertEquals("กั฿", ENS.normalize("กั฿"));
+    }
+
+    @Test void unsupportedCombiningMark() {
+        // Unicode 18: name the mark's base instead of an unrelated group
+        CombiningMarkException e = (CombiningMarkException)assertError("x̂", ENSIP15.CM_UNSUPPORTED);
+        Assertions.assertEquals(0x302, e.cp);
+        Assertions.assertEquals('x', e.base);
+        Assertions.assertEquals("Latin", e.group.name);
+        Assertions.assertEquals("\"x‎ + ◌̂‎\"", e.reason);
+        e = (CombiningMarkException)assertError("İzmir", ENSIP15.CM_UNSUPPORTED); // İ => i + U+0307
+        Assertions.assertEquals('i', e.base);
+        Assertions.assertEquals(0x307, e.cp);
+        // the base is found when the group was already settled
+        e = (CombiningMarkException)assertError("abً", ENSIP15.CM_UNSUPPORTED);
+        Assertions.assertEquals('b', e.base);
+        // earlier marks on the same base are skipped
+        e = (CombiningMarkException)assertError("ã̃", ENSIP15.CM_UNSUPPORTED); // ã + U+0303
+        Assertions.assertEquals(0xE3, e.base);
+    }
+
+    @Test void wholes() {
+        Assertions.assertFalse(ENS.wholes.isEmpty());
+        // the other group is the first in the reference order
+        ConfusableException e = (ConfusableException)assertError("ⲕ", ENSIP15.WHOLE_CONFUSABLE); // ⲕ
+        Assertions.assertEquals("Restricted[Copt]", e.group.toString());
+        Assertions.assertEquals("Greek", e.other.toString());
+    }
+
+    static NormException assertError(String name, String kind) {
+        InvalidLabelException e = Assertions.assertThrows(InvalidLabelException.class, () -> ENS.normalize(name));
+        Assertions.assertEquals(kind, e.getError().kind, e.getMessage());
+        return e.getError();
+    }
+
     @Test void NFTests() {
         int errors = 0;
-        for (Entry<String,Object> section: new JSONObject(asUTF8(readFile("data/nf-tests.json"))).toMap().entrySet()) {
-            for (Object test: (List)section.getValue()) {
-                List list = (List)test;
+        for (Entry<String,Object> section: new JSONObject(readUTF8("data/nf-tests.json")).toMap().entrySet()) {
+            for (Object test: (List<?>)section.getValue()) {
+                List<?> list = (List<?>)test;
                 String input = (String)list.get(0);
                 String nfd0 = (String)list.get(1);
                 String nfc0 = (String)list.get(2);
@@ -93,16 +149,26 @@ class Tests {
         }
         Assertions.assertEquals(0, errors);
     }
-    
+
+    @Test void dataVersion() {
+        // tests.json was made from this spec.json and nf.json
+        JSONObject version = new JSONArray(readUTF8("data/tests.json")).getJSONObject(0);
+        Assertions.assertEquals("version", version.getString("name"));
+        Assertions.assertEquals(version.getString("spec_hash"), sha256(readFile("data/spec.json")));
+        Assertions.assertEquals(version.getString("nf_hash"), sha256(readFile("data/nf.json")));
+        Assertions.assertEquals(version.getString("unicode").split(" ")[0], ENSNormalize.NF.unicodeVersion);
+    }
+
     @Test void validationTests() {
         int errors = 0;
-        for (Object test: new JSONArray(asUTF8(readFile("data/tests.json")))) {
-            JSONObject obj = (JSONObject)test;
+        JSONArray tests = new JSONArray(readUTF8("data/tests.json"));
+        for (int i = 1; i < tests.length(); i++) { // skip version
+            JSONObject obj = tests.getJSONObject(i);
             String name = obj.getString("name");
             String norm0 = obj.optString("norm", name);
             boolean shouldError = obj.optBoolean("error", false);
             try {
-                String norm = ENSNormalize.ENSIP15.normalize(name);
+                String norm = ENS.normalize(name);
                 if (shouldError) {
                     errors++;
                     System.out.println(String.format("Expected Error: [%s] Got[%s]", StringUtils.toHexSequence(name), StringUtils.toHexSequence(norm)));
@@ -127,9 +193,19 @@ class Tests {
             throw new UncheckedIOException(err);
         }
     }
-    
-    static String asUTF8(byte[] v) {
-        return new String(v, StandardCharsets.UTF_8);
+
+    static String readUTF8(String path) {
+        return new String(readFile(path), StandardCharsets.UTF_8);
     }
-    
+
+    static String sha256(byte[] v) {
+        try {
+            StringBuilder sb = new StringBuilder(64);
+            for (byte b: MessageDigest.getInstance("SHA-256").digest(v)) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (NoSuchAlgorithmException err) {
+            throw new IllegalStateException(err);
+        }
+    }
+
 }

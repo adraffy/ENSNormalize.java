@@ -1,53 +1,125 @@
 plugins {
 	id 'java-library'
 	id 'maven-publish'
-	id 'org.jreleaser' version '1.20.0'
+	id 'org.jreleaser' version '1.27.0'
 }
 
 description = 'ENSIP 15'
 group = 'io.github.adraffy'
-version = '0.3.1'
+version = '0.4.0'
 
 repositories {
 	mavenCentral()
 }
 
+// the compressor that turns data/*.json into the binary resources
+configurations.create('compressor') {
+	canBeConsumed = false
+	canBeResolved = true
+	attributes {
+		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+		attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+		attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+		attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+	}
+}
+
 dependencies {
-	testImplementation platform("org.junit:junit-bom:5.11.0")
-	testImplementation "org.junit.jupiter:junit-jupiter"
-	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
-	testImplementation 'org.json:json:20230618'
+	compressor project(':compress')
+
+	testImplementation platform('org.junit:junit-bom:5.14.5') // JUnit 6 requires Java 17
+	testImplementation 'org.junit.jupiter:junit-jupiter'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	testImplementation 'org.json:json:20260814'
 }
 
 java {
-	//sourceCompatibility = JavaLanguageVersion.of(8)
-	//targetCompatibility = JavaLanguageVersion.of(8)
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(8)
-	}
 	withSourcesJar()
 	withJavadocJar()
 }
 
-test {
-	useJUnitPlatform()
-}
-
-javadoc {
-    options.encoding = 'UTF-8'
-}
-
-tasks.withType(JavaCompile) {
+// build with any modern JDK, emit Java 8 bytecode against the Java 8 API
+tasks.withType(JavaCompile).configureEach {
+	options.release = 8
 	options.encoding = 'UTF-8'
-	options.compilerArgs << '-Xlint:unchecked' << '-Xlint:deprecation'
+	options.compilerArgs += ['-Xlint:all,-options,-serial']
 }
+
+tasks.named('javadoc', Javadoc) {
+	options.encoding = 'UTF-8'
+	options.addStringOption('Xdoclint:all,-missing', '-quiet')
+	if (javadocTool.get().metadata.languageVersion.canCompileOrRun(23)) {
+		options.addBooleanOption('-no-fonts', true) // ~4MB of web fonts
+	}
+}
+
+// ********************************************************************************
+// data: https://github.com/adraffy/ens-normalize-derive
+
+def dataDir = layout.projectDirectory.dir('data')
+
+// ./gradlew :lib:downloadData [-PderiveRef=main]
+tasks.register('downloadData') {
+	group = 'ens'
+	description = 'Downloads spec.json, nf.json, tests.json and nf-tests.json from ens-normalize-derive.'
+	def ref = providers.gradleProperty('deriveRef').orElse('main')
+	def dir = dataDir.asFile
+	doLast {
+		['spec.json', 'nf.json', 'tests.json', 'nf-tests.json'].each { name ->
+			def url = new URI("https://raw.githubusercontent.com/adraffy/ens-normalize-derive/${ref.get()}/output/${name}").toURL()
+			def file = new File(dir, name)
+			url.withInputStream { input -> file.withOutputStream { it << input } }
+			logger.lifecycle("${name}: ${file.length()} bytes")
+		}
+	}
+}
+
+// spec.json + nf.json => spec.bin + nf.bin (resources)
+def compressData = tasks.register('compressData', JavaExec) {
+	group = 'ens'
+	description = 'Compresses spec.json and nf.json into the binary resources.'
+	def spec = dataDir.file('spec.json')
+	def nf = dataDir.file('nf.json')
+	def out = layout.buildDirectory.dir('generated/resources/ens')
+	classpath = configurations.compressor
+	mainClass = 'io.github.adraffy.ens.compress.Compress'
+	inputs.file(spec).withPathSensitivity(PathSensitivity.NONE)
+	inputs.file(nf).withPathSensitivity(PathSensitivity.NONE)
+	outputs.dir(out)
+	argumentProviders.add({ [spec.asFile.path, nf.asFile.path, out.get().asFile.path] } as CommandLineArgumentProvider)
+}
+
+sourceSets.main.resources.srcDir(compressData)
+
+// ********************************************************************************
+// tests
+
+// ./gradlew test -PtestJavaVersion=8
+def testJavaVersion = providers.gradleProperty('testJavaVersion')
+
+tasks.named('test', Test) {
+	useJUnitPlatform()
+	workingDir = layout.projectDirectory.asFile // tests read data/
+	inputs.dir(dataDir).withPathSensitivity(PathSensitivity.RELATIVE)
+	if (testJavaVersion.isPresent()) {
+		javaLauncher = javaToolchains.launcherFor {
+			languageVersion = JavaLanguageVersion.of(testJavaVersion.get())
+		}
+	}
+	testLogging {
+		events = ['failed']
+		exceptionFormat = 'full'
+		showStandardStreams = true
+	}
+}
+
+// ********************************************************************************
+// publishing
 
 publishing {
 	publications {
 		mavenJava(MavenPublication) {
-			//groupId = project.group
 			artifactId = 'ens-normalize'
-			//version = project.version
 			from components.java
 			pom {
 				name = 'ENSNormalize'
@@ -83,12 +155,12 @@ publishing {
 
 jreleaser {
 	gitRootSearch = true
-    release {
-        github {
-            enabled = true
+	release {
+		github {
+			enabled = true
 			token = 'x'
-        }
-    }
+		}
+	}
 	distributions {
 		main {
 			active = 'ALWAYS'

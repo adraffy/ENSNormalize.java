@@ -15,7 +15,7 @@ class IntList {
     
     void add(int x) {
         if (array.length == count) {
-            array = Arrays.copyOf(array, count << 1);
+            array = Arrays.copyOf(array, Math.max(16, count << 1));
         }
         array[count++] = x;
     }

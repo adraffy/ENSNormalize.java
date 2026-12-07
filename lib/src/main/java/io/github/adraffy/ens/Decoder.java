@@ -25,14 +25,15 @@ public class Decoder {
         ArrayList<Integer> list = new ArrayList<>();
         int w = 0;
         while (true) {
-            int dw = readUnary();
+            int dw = 0;
+            while (nextBit()) dw++;
             if (dw == 0) break;
             list.add(w += dw);
         }
         return list.stream().mapToInt(x -> x).toArray();
     }
     
-    public boolean readBit() {
+    private boolean nextBit() {
         if (bits == 0) {
             word = buf.get();
             bits = 1;
@@ -40,6 +41,10 @@ public class Decoder {
         boolean bit = (word & bits) != 0;
         bits <<= 1;
         return bit;
+    }
+    
+    public boolean readBit() {
+        return nextBit();
     }
     
     public int readUnary() {
