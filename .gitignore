@@ -4,3 +4,7 @@ build
 research/
 old/
 .DS_Store
+.idea/
+*.iml
+.vscode/
+nbproject/

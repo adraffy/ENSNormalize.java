@@ -1,6 +1,8 @@
 plugins {
-    id 'org.gradle.toolchains.foojay-resolver-convention' version '0.4.0'
+	// auto-provisions the JDK requested by -PtestJavaVersion
+	id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
 }
 
 rootProject.name = 'ENSNormalize'
 include('lib')
+include('compress')

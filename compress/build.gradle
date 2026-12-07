@@ -1,0 +1,18 @@
+// build-time tool: spec.json + nf.json => spec.bin + nf.bin (see lib:compressData)
+plugins {
+	id 'java'
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation 'org.json:json:20260814'
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 8
+	options.encoding = 'UTF-8'
+	options.compilerArgs += ['-Xlint:all,-options']
+}
